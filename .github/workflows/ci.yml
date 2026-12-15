@@ -154,8 +154,20 @@ jobs:
           context: .
           push: false
           tags: siteroof:ci
+          load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # The image must actually start (runtime matches the target framework) and answer liveness without a
+      # database: Render's health check uses /health/live, which never queries it.
+      - name: Container starts and answers /health/live without a database
+        run: |
+          docker run -d --name smoke -p 127.0.0.1:8080:8080             -e Database__MigrateOnStartup=false             -e "ConnectionStrings__SiteRoof=Server=127.0.0.1,1;Database=none;Encrypt=True;TrustServerCertificate=True"             siteroof:ci
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/health/live; then echo; docker rm -f smoke >/dev/null; exit 0; fi
+            sleep 2
+          done
+          docker logs smoke
+          exit 1
 
   ci-ok:
     name: ci-ok
