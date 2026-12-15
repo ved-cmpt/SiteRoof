@@ -1,9 +1,9 @@
 # Deployment guide (owner steps)
 
-> **Status: NOT DEPLOYED.** The repository is prepared for free hosting (`render.yaml`, Azure SQL settings), but
-> nothing has been provisioned from it. The target is a **Render free web service in Frankfurt** built from the
-> repository `Dockerfile`, and an **Azure SQL Database free-offer database in Sweden Central**. Both need the
-> owner's own accounts; no credentials are stored in the repository.
+> **Status: LIVE at https://siteroof.onrender.com** (verified 2026-12-15; results in `docs/STATUS.md`). A
+> **Render free web service in Frankfurt** built from the repository `Dockerfile`, and an **Azure SQL Database
+> free-offer database in Sweden Central**. Both run on the owner's own accounts; no credentials are stored in the
+> repository.
 
 ## What gets deployed
 
@@ -106,7 +106,7 @@ curl.exe -sI "$base/api/auth/me"      # Set-Cookie XSRF-TOKEN ...; secure
 cd tests/e2e; $env:E2E_BASE_URL = $base; npx playwright test --project=chromium
 ```
 
-Record the date, URL and results in `docs/STATUS.md`, then update the README "Hosting status" line.
+Record the date, URL and results in `docs/STATUS.md`.
 
 ## 5. Rollback and operations
 

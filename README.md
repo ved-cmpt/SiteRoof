@@ -2,13 +2,17 @@
 
 **Keep site work, decisions, and progress in one place.**
 
+**Live demo: https://siteroof.onrender.com**
+(free hosting: the first load after a quiet period can take about a minute while the server and database wake up)
+
 SiteRoof is a construction operations platform for coordinating projects, milestones, assigned work orders,
 site progress and limited material approvals across office and field teams. It has a public landing page, a
 case study, and a working demo where each visitor gets a private, seeded workspace.
 
 > **A personal project.** Not affiliated with any construction company. Every project, person, company,
 > address and record is fictional.
-> **Hosting status: not deployed yet.** See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+> **Hosting:** Render free web service (Frankfurt) and Azure SQL Database free offer (Sweden Central). See
+> [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ![Home: overdue work, open blockers, pending approvals and ERP issues](docs/screenshots/home.png)
 
@@ -100,7 +104,7 @@ docs                    Spec, status, architecture, database, API, deployment, s
 
 - [Project specification](docs/PROJECT_SPEC.md) · [Status](docs/STATUS.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Database and T-SQL](docs/DATABASE.md) · [API](docs/API.md)
-- [Deployment (owner steps, not deployed)](docs/DEPLOYMENT.md) · [Security](SECURITY.md)
+- [Deployment (Render + Azure SQL, live)](docs/DEPLOYMENT.md) · [Security](SECURITY.md)
 - Case study page: `/case-study` in the running app
 
 ## License

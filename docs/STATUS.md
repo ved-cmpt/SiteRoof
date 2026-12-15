@@ -1,6 +1,6 @@
 # SiteRoof — Status
 
-_Last updated: 2026-12-15. Phases 1–3, the visual redesign, the app polish pass and feedback pass 3 are complete. Published to GitHub (https://github.com/ved-cmpt/SiteRoof); CI green on `main`. Prepared for free hosting (Render + Azure SQL free offer). **Hosting: not deployed.**_
+_Last updated: 2026-12-15. Phases 1–3, the visual redesign, the app polish pass and feedback pass 3 are complete. Published to GitHub (https://github.com/ved-cmpt/SiteRoof); CI green on `main`. **Deployed and VERIFIED on 2026-12-15: https://siteroof.onrender.com** (Render free, Frankfurt · Azure SQL free offer, Sweden Central)._
 
 ## Done
 
@@ -43,7 +43,7 @@ _Last updated: 2026-12-15. Phases 1–3, the visual redesign, the app polish pas
   structured JSON logs, `/health` and `/health/ready`, secrets only from environment variables, `SECURITY.md`.
 - Multi-stage `Dockerfile` (single container), `docker-compose.yml` (db + full profile), GitHub Actions CI
   (backend, frontend, Playwright, Docker build, required `ci-ok`, docs-only skip), Dependabot (monthly, grouped).
-- Docs: README with real screenshots, `ARCHITECTURE.md`, `DATABASE.md`, `API.md`, `DEPLOYMENT.md` (NOT DEPLOYED),
+- Docs: README with real screenshots, `ARCHITECTURE.md`, `DATABASE.md`, `API.md`, `DEPLOYMENT.md`,
   final `/case-study` with SVG architecture, data model and deployment diagrams, MIT `LICENSE`.
 
 **Visual redesign (2026-11-15)**
@@ -199,9 +199,31 @@ connections over six simulated hours (twice: after startup and after the queue d
 readiness does; an approval is delivered immediately via the signal, its 503 retry fires on schedule, and cleanup
 runs once per interval.
 
+## Deployment — VERIFIED (2026-12-15)
+
+- **URL:** https://siteroof.onrender.com
+- **Web service:** Render free web service `siteroof`, region Frankfurt (from the `render.yaml` Blueprint), Docker,
+  health check `/health/live`, auto-deploy on every commit to `main`. Responses come through Render's proxy
+  (`x-render-origin-server: Kestrel`, `rndr-id` headers).
+- **Database:** Azure SQL Database free offer, server `siteroof-sql-ved.database.windows.net`, database
+  `siteroof`, region Sweden Central (DNS resolves to `cr7.swedencentral1-a.control.database.windows.net`).
+- Secrets (`ConnectionStrings__SiteRoof`, `Erp__ApiKey`) are set only in Render's dashboard.
+
+Checks run against the live URL on 2026-12-15:
+
+| Check | Result |
+| --- | --- |
+| `GET /health/live` | 200 `Healthy` (0.25 s) |
+| `GET /health/ready` | 200 `Healthy` (database reachable, 0.68 s) |
+| `GET /` | 200, `Content-Security-Policy` and `Strict-Transport-Security: max-age=2592000` present |
+| `GET /api/auth/me` | 200; `siteroof.af` and `XSRF-TOKEN` cookies are `secure` |
+| `E2E_BASE_URL=https://siteroof.onrender.com npx playwright test --project=chromium demo-scenario` | **1 passed** (57 s): guided scenario end to end on the hosted app, including the ERP 503 and successful retry |
+
+Not measured on the hosted environment: latency under load, cold-start time and database resume time. The
+service had been woken by the checks above, so none of these numbers include a cold start.
+
 ## Known issues and limitations
 
-- **Not deployed.** `render.yaml` and the Azure SQL settings are ready, but no hosting has been created.
 - On Render free, the first visit after 15 idle minutes waits for the container to start and the database to
   resume (about a minute).
 - Data-protection keys are not persisted: a container restart signs visitors out (they start a new demo).
@@ -215,13 +237,12 @@ runs once per interval.
 
 ## Owner-only next steps
 
-1. Create the Azure SQL Database free-offer database `siteroof` on `siteroof-sql-ved` (Sweden Central) (`docs/DEPLOYMENT.md` §2).
-2. Create the Render service from the Blueprint (`render.yaml`), enter `ConnectionStrings__SiteRoof` and
-   `Erp__ApiKey`, then add Render's outbound IP ranges to the Azure SQL firewall (§3).
-3. Run the smoke test in §4, record the URL and results here, and update the README "Hosting status" line.
+None required. Optional: watch whether unrelated visitors share the demo rate limit behind Render's proxy
+(`ForwardedHeaders__ForwardLimit`, see `docs/DEPLOYMENT.md` §3), and keep an eye on the monthly free vCore
+allowance in the Azure portal.
 
-Done: GitHub repository created and `main` pushed with `ci-ok` required (§1); the GitHub URL on the landing page
-and case study matches the repository.
+Done: GitHub repository with `ci-ok` required (§1); Azure SQL free-offer database (§2); Render service from the
+Blueprint with the secrets and firewall rules (§3); smoke test (§4, results above).
 
 ## How to resume
 
