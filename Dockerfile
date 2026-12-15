@@ -2,7 +2,7 @@
 # Single container: ASP.NET Core API serving the production Angular build from the same origin.
 
 # ---- 1. Angular build -------------------------------------------------------
-FROM node:26.13.1-slim AS web
+FROM node:26.15.0-slim AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
