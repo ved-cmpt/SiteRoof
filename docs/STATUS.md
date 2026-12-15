@@ -1,6 +1,6 @@
 # SiteRoof — Status
 
-_Last updated: 2026-11-15. Phases 1–3, the visual redesign, the app polish pass and feedback pass 3 are complete. Published to GitHub (https://github.com/ved-cmpt/SiteRoof); CI green on `main`. **Hosting: not deployed.**_
+_Last updated: 2026-12-15. Phases 1–3, the visual redesign, the app polish pass and feedback pass 3 are complete. Published to GitHub (https://github.com/ved-cmpt/SiteRoof); CI green on `main`. Prepared for free hosting (Render + Azure SQL free offer). **Hosting: not deployed.**_
 
 ## Done
 
@@ -156,9 +156,54 @@ These are single-machine numbers for orientation only; nothing has been measured
   protected (pull request required with 0 approvals, required status check `ci-ok`, no force-push, no deletion,
   rules apply to administrators).
 
+## Free hosting preparation (2026-12-15)
+
+Target: Render free web service (Frankfurt, `render.yaml` Blueprint) and an Azure SQL Database free-offer
+database (Sweden Central, `siteroof-sql-ved.database.windows.net`, database `siteroof`). Nothing is provisioned.
+
+- **Idle database stays asleep.** The outbox dispatcher no longer polls every 2 s: approvals, manual retries and
+  demo provisioning raise an in-process signal after commit; the dispatcher sleeps until the next signal or the
+  earliest scheduled retry, and with an empty queue makes no database calls. Expired-demo cleanup is no longer
+  a 10-minute timer; it runs in the background when a visitor starts or resets a demo, at most once per hour.
+  The outbox dispatcher is the only hosted service, and a test checks that.
+- **Health:** `/health/live` (Render's health check) never touches the database; `/health/ready` still checks it.
+- **Azure SQL readiness:** retries on transient errors (6 attempts, delays capped at 20 s), connect timeout
+  raised to at least 60 s, `Encrypt=False` refused in Production, 5-minute command timeout for startup
+  migrations, role creation safe if two instances start together.
+- **UI:** API calls slower than 2.5 s show "Waking up the database, one moment…". The Approvals page shows the
+  worker as idle, scheduled (next retry) or running instead of "last ran".
+- **Proxy and cookies:** `XSRF-TOKEN` now follows the same Secure policy as the auth cookie; forwarded headers
+  trust only the hop Render appends (`ForwardedHeaders__ForwardLimit`, default 1).
+- **Container fix:** Dependabot's images update (#1) had moved the Dockerfile to .NET 11 images, but the app
+  targets .NET 10, so the image built but would not start ("You must install or update .NET"). The images are
+  back on `sdk:10.0.405` / `aspnet:10.0.16`; Dependabot ignores .NET image major updates; CI now starts the image
+  and requires `/health/live` to answer without a database.
+
+Verification (2026-12-15, Windows 11, Docker Desktop):
+
+| Command | Result |
+| --- | --- |
+| `dotnet build SiteRoof.slnx -c Release -warnaserror` | Succeeded, 0 warnings |
+| `dotnet test SiteRoof.slnx -c Release` | **67 passed**, 0 failed (60 existing + 7 new hosting tests) |
+| `cd web; npm run lint` | All files pass linting |
+| `cd web; npm test` | **17 passed** (4 files; 3 new for the waking-up notice) |
+| `cd web; npm run build` | Succeeded, no warnings; initial bundle 343.07 kB raw / 89.24 kB estimated transfer |
+| `cd tests/e2e; npx playwright test --project=chromium` | **16 passed** |
+| actionlint on `.github/workflows` | No findings |
+| Production image with the Render settings, against local SQL Server | `/health/live` and `/health/ready` 200; with `X-Forwarded-Proto: https` the antiforgery, `XSRF-TOKEN` and auth cookies are `secure`; HSTS and CSP sent for a non-localhost host; no error logs |
+| Production image with no reachable database (`Database__MigrateOnStartup=false`) | `/health/live` returns `Healthy` |
+
+`HostingTests` runs its own app copies against fresh databases: startup on an empty database applies every
+migration, creates both views and the four roles, and repeats safely; an idle app opens **zero** database
+connections over six simulated hours (twice: after startup and after the queue drains), liveness opens none,
+readiness does; an approval is delivered immediately via the signal, its 503 retry fires on schedule, and cleanup
+runs once per interval.
+
 ## Known issues and limitations
 
-- **Not deployed.** No hosting has been created; the public site and demo exist only locally.
+- **Not deployed.** `render.yaml` and the Azure SQL settings are ready, but no hosting has been created.
+- On Render free, the first visit after 15 idle minutes waits for the container to start and the database to
+  resume (about a minute).
 - Data-protection keys are not persisted: a container restart signs visitors out (they start a new demo).
 - Rate limiting is in memory, per instance.
 - Dependabot's `open-pull-requests-limit: 2` applies per ecosystem (GitHub has no global cap).
@@ -170,9 +215,9 @@ These are single-machine numbers for orientation only; nothing has been measured
 
 ## Owner-only next steps
 
-1. Create the Azure SQL Database free-offer database and firewall rules (`docs/DEPLOYMENT.md` §2).
-2. Create the Render free web service from the Dockerfile and set the secrets
-   `ConnectionStrings__SiteRoof` and `Erp__ApiKey` (§3).
+1. Create the Azure SQL Database free-offer database `siteroof` on `siteroof-sql-ved` (Sweden Central) (`docs/DEPLOYMENT.md` §2).
+2. Create the Render service from the Blueprint (`render.yaml`), enter `ConnectionStrings__SiteRoof` and
+   `Erp__ApiKey`, then add Render's outbound IP ranges to the Azure SQL firewall (§3).
 3. Run the smoke test in §4, record the URL and results here, and update the README "Hosting status" line.
 
 Done: GitHub repository created and `main` pushed with `ci-ok` required (§1); the GitHub URL on the landing page

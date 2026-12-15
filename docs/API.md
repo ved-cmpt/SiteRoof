@@ -110,8 +110,9 @@ environments). In Development an interactive reference is available at `/scalar`
 
 | Route | Notes |
 | --- | --- |
-| `GET /health` | Liveness (no dependencies) |
-| `GET /health/ready` | Readiness (database reachable) |
+| `GET /health/live` | Liveness; never touches the database (Render's health check) |
+| `GET /health` | Same as `/health/live` (kept for existing tooling) |
+| `GET /health/ready` | Readiness (database reachable); queries the database, so it wakes a paused one. Manual use only |
 | `POST /mock-erp/requisitions` | Self-hosted mock ERP. Requires `X-Mock-Erp-Key` and `Idempotency-Key`; not part of the public contract |
 
 ## Example: approve a material request
