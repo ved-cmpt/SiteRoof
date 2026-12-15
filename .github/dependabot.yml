@@ -1,4 +1,5 @@
 # Monthly, grouped dependency updates with at most two open pull requests per ecosystem.
+# Security updates are grouped the same way and still open as soon as an advisory appears.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -8,7 +9,18 @@ updates:
     open-pull-requests-limit: 2
     groups:
       web:
+        applies-to: version-updates
         patterns: ["*"]
+      web-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # TypeScript 7 is outside @angular/build's peer range (>=6.0 <6.1); upgrade with Angular on a dedicated branch.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # jsdom 31 is a major change to the Vitest environment; upgrade on a dedicated branch.
+      - dependency-name: "jsdom"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /tests/e2e
@@ -17,6 +29,10 @@ updates:
     open-pull-requests-limit: 2
     groups:
       e2e:
+        applies-to: version-updates
+        patterns: ["*"]
+      e2e-security:
+        applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: nuget
@@ -26,6 +42,10 @@ updates:
     open-pull-requests-limit: 2
     groups:
       dotnet:
+        applies-to: version-updates
+        patterns: ["*"]
+      dotnet-security:
+        applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: github-actions
