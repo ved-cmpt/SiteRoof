@@ -16,7 +16,8 @@ export async function switchPersona(page: Page, persona: Persona): Promise<void>
   if (await drawerToggle.isVisible()) await drawerToggle.click();
   await page.locator('#app-nav').getByTestId('persona-switcher').click();
   await page.getByTestId(`persona-${persona}`).click();
-  await expect(page.getByText(/You are now/)).toBeVisible();
+  // The previous persona's snackbar can still be leaving the DOM when the new one opens; check the newest.
+  await expect(page.getByText(/You are now/).last()).toBeVisible();
 }
 
 /** API helper using the page's cookies, sending the CSRF header like the Angular client. */
