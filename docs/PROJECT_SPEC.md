@@ -216,7 +216,7 @@ Lists support `page`, `pageSize` and filters.
 | POST | /api/integrations/outbox/{id}/retry | Manual retry of a failed transmission |
 | GET/PATCH | /api/admin/tenant | Tenant settings (Admin) |
 | POST | /mock-erp/requisitions | Self-hosted mock ERP (internal key required) |
-| GET | /health, /health/ready | Liveness / readiness |
+| GET | /health/live (= /health), /health/ready | Liveness (no database) / readiness |
 
 ## 7. Screens
 

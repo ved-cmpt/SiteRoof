@@ -15,8 +15,8 @@ ASP.NET Core (.NET 10) ───────────────────
    Features/* controllers → services                                 │
      ProjectAccess (tenant + membership) · AuditWriter · SiteClock   │
    EF Core 10 (tenant query filters, rowversion)                     │
-   BackgroundService: OutboxDispatcher ──HTTP──► /mock-erp ◄─────────┘
-   BackgroundService: DemoCleanupService
+   BackgroundService: OutboxDispatcher (signal-driven) ──HTTP──► /mock-erp ◄──┘
+   DemoCleanup (runs when a demo starts, at most hourly; no timer)
    ▼
 SQL Server 2022 / Azure SQL (tables, constraints, T-SQL views, mockerp schema)
 ```
@@ -66,7 +66,7 @@ resumes it. All changes write audit events with before/after values.
 
 ```
 Manager approves ──► one SaveChanges: request Approved + AuditEvent + IntegrationOutbox(Pending, key=mr-approved:{id})
-OutboxDispatcher (every 2 s) ──► claim due rows (UPDATE … OUTPUT, READPAST)
+After commit ──► OutboxSignal ──► OutboxDispatcher ──► claim due rows (UPDATE … OUTPUT, READPAST)
    └─► HttpErpClient POST /mock-erp/requisitions (Idempotency-Key, X-Mock-Erp-Key, 10 s timeout)
         ├─ 2xx  → Succeeded, ExternalReference stored on request, audit "erp_acknowledged"
         ├─ 5xx/429/timeout → Pending, Attempts+1, NextRetryAt = now + 5 s·2^(n-1) ±10 % (cap 300 s), audit "erp_retry_scheduled"
@@ -77,14 +77,23 @@ Mock ERP: per-tenant mode (Normal / FailFirstAttempt / Unavailable); one requisi
 Delivery is at-least-once; the idempotency key makes the effect exactly-once at the ERP. The worker uses
 `TimeProvider`, so tests drive it deterministically with a fake clock.
 
+The dispatcher does not poll. It runs one pass at startup (work left by a previous process), then waits for
+`OutboxSignal`, which approvals, manual retries and demo provisioning raise after their transaction commits.
+After each pass it asks for the earliest `NextRetryAt` (or expired processing lock) and sleeps until then; with
+an empty queue it waits for the next signal only and makes no database calls, so a serverless Azure SQL
+database can auto-pause. After a failed pass it backs off (15 s doubling) and, after six failures in a row,
+waits for the next signal. `HostingTests` proves an idle app opens no database connection over six hours of
+simulated time.
+
 ## Guest demo lifecycle
 
 - `POST /api/demo/start` (rate-limited per client, capacity-capped) creates a tenant, nine password-less
   users with roles, and the seeded scenario, then signs the visitor in as the chosen persona.
 - The persona switcher signs in as another persona **of the same tenant**; nothing crosses tenants.
 - `POST /api/demo/reset` provisions a fresh tenant, signs in, then deletes the old one.
-- Tenants expire after 8 hours (configurable); `DemoCleanupService` deletes expired tenants every 10
-  minutes. Per-tenant quotas cap projects, work orders, comments, progress logs and material requests.
+- Tenants expire after 8 hours (configurable). `DemoCleanup` deletes expired tenants in the background when a
+  visitor starts or resets a demo, at most once per hour (`Demo__CleanupIntervalMinutes`); there is no timer, so
+  an idle app never queries the database. Per-tenant quotas cap projects, work orders, comments, progress logs and material requests.
 
 ## Rules-based blocker summary and the optional AI provider
 
