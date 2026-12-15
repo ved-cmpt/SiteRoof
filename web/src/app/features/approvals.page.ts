@@ -36,6 +36,25 @@ export class ApprovalsPage implements OnInit {
       (this.health.data()?.outbox.pending ?? 0) + (this.health.data()?.outbox.retrying ?? 0) + (this.health.data()?.outbox.processing ?? 0) > 0,
   );
 
+  /** The worker is event-driven: idle with an empty queue, woken by approvals, scheduled only for pending retries. */
+  protected readonly workerLabel = computed(() => {
+    const h = this.health.data();
+    if (!h) return '';
+    const ago = new AgoPipe();
+    switch (h.dispatcherState) {
+      case 'Disabled':
+        return 'Disabled';
+      case 'Scheduled':
+        return 'Next retry ' + ago.transform(h.dispatcherNextRunAt);
+      case 'Error':
+        return 'Paused after errors; resumes on the next approval';
+      case 'Idle':
+        return 'Idle; runs as soon as an approval is saved' + (h.dispatcherLastRunAt ? ` (last ran ${ago.transform(h.dispatcherLastRunAt)})` : '');
+      default:
+        return 'Running';
+    }
+  });
+
   protected readonly filterLabel = computed(() =>
     ({ Submitted: 'pending', Approved: 'approved', Rejected: 'rejected', '': 'requests' })[this.filter()],
   );

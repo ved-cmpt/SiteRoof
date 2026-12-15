@@ -114,7 +114,7 @@
             <dt>Mock ERP</dt>
             <dd>{{ h.mockErpReachable ? 'Reachable' : 'Unreachable' }}</dd>
             <dt>Worker</dt>
-            <dd>{{ h.dispatcherEnabled ? 'Last ran ' + (h.dispatcherLastRunAt | ago) : 'Disabled' }}</dd>
+            <dd data-testid="worker-state">{{ workerLabel() }}</dd>
             <dt>Simulator</dt>
             <dd>{{ h.simulatorMode === 'FailFirstAttempt' ? 'First attempt returns 503' : h.simulatorMode === 'Unavailable' ? 'Always 503' : 'Always succeeds' }}</dd>
             <dt>Retries</dt>

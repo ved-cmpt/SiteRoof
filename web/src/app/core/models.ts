@@ -373,7 +373,9 @@ export interface OutboxEvent {
 export interface IntegrationHealth {
   status: 'healthy' | 'attention' | 'degraded';
   dispatcherEnabled: boolean;
+  dispatcherState: 'Starting' | 'Running' | 'Scheduled' | 'Idle' | 'Error' | 'Disabled';
   dispatcherLastRunAt: string | null;
+  dispatcherNextRunAt: string | null;
   mockErpReachable: boolean;
   simulatorMode: ErpSimulatorMode;
   maxAttempts: number;
