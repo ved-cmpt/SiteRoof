@@ -65,3 +65,9 @@ updates:
     groups:
       images:
         patterns: ["*"]
+    ignore:
+      # The .NET images must match the projects' target framework (net10.0); move to .NET 11 on a dedicated branch.
+      - dependency-name: "*dotnet/sdk"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "*dotnet/aspnet"
+        update-types: ["version-update:semver-major"]
