@@ -6,16 +6,59 @@ using SiteRoof.Api.Domain;
 
 namespace SiteRoof.Api.Features.Integrations;
 
-/// <summary>Last-run information for the health endpoint.</summary>
+public enum DispatcherState { Starting, Running, Scheduled, Idle, Error, Disabled }
+
+/// <summary>Dispatcher state and last-run information for the integrations health endpoint.</summary>
 public sealed class WorkerHeartbeat
 {
+    public DispatcherState State { get; set; } = DispatcherState.Starting;
+    public DateTimeOffset? NextRunAt { get; set; }
     public DateTimeOffset? LastRunAt { get; set; }
     public DateTimeOffset? LastSuccessAt { get; set; }
     public string? LastError { get; set; }
     public int Processed { get; set; }
 }
 
-public sealed record OutboxRunResult(int Claimed, int Succeeded, int Retried, int Failed);
+/// <param name="NextDueAt">When the earliest remaining pending (or stale processing) row becomes due; null when the queue is empty.</param>
+public sealed record OutboxRunResult(int Claimed, int Succeeded, int Retried, int Failed, DateTimeOffset? NextDueAt);
+
+/// <summary>
+/// In-process wake-up signal for the outbox dispatcher. Raised after a transaction that queued outbox work has
+/// committed. Signals coalesce: many notifications while the dispatcher is busy cause one extra pass.
+/// </summary>
+public sealed class OutboxSignal
+{
+    private readonly SemaphoreSlim _pending = new(0, 1);
+
+    public void Notify()
+    {
+        try { _pending.Release(); }
+        catch (SemaphoreFullException) { /* already signalled */ }
+    }
+
+    /// <summary>Waits for a signal, or until <paramref name="timeout"/> elapses (null waits for a signal only).</summary>
+    /// <returns>True if a signal arrived, false on timeout.</returns>
+    public async Task<bool> WaitAsync(TimeSpan? timeout, TimeProvider time, CancellationToken ct)
+    {
+        if (timeout is null)
+        {
+            await _pending.WaitAsync(ct);
+            return true;
+        }
+        if (timeout.Value <= TimeSpan.Zero) return _pending.Wait(0, CancellationToken.None);
+        using var timer = new CancellationTokenSource(timeout.Value, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
+        try
+        {
+            await _pending.WaitAsync(linked.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+}
 
 /// <summary>
 /// Claims due outbox rows and delivers them to the ERP adapter. Claiming uses
@@ -65,7 +108,22 @@ public sealed class OutboxProcessor(
 
         heartbeat.Processed += claimed.Count;
         if (claimed.Count > 0 && failed == 0 && retried == 0) heartbeat.LastSuccessAt = time.GetUtcNow();
-        return new OutboxRunResult(claimed.Count, ok, retried, failed);
+        return new OutboxRunResult(claimed.Count, ok, retried, failed, await NextDueAtAsync(ct));
+    }
+
+    /// <summary>Earliest time any row needs attention again: a pending retry, or a processing claim whose lock expires.</summary>
+    private async Task<DateTimeOffset?> NextDueAtAsync(CancellationToken ct)
+    {
+        var all = db.IntegrationOutbox.IgnoreQueryFilters().AsNoTracking();
+        var pending = await all.Where(o => o.Status == OutboxStatus.Pending).MinAsync(o => (DateTimeOffset?)o.NextRetryAt, ct);
+        var stale = await all.Where(o => o.Status == OutboxStatus.Processing).MinAsync(o => o.LockedUntil, ct);
+        return (pending, stale) switch
+        {
+            ({ } p, { } s) => p < s ? p : s,
+            ({ } p, null) => p,
+            (null, { } s) => s,
+            _ => null,
+        };
     }
 
     private async Task<OutboxStatus> DeliverAsync(Guid id, CancellationToken ct)
@@ -125,30 +183,53 @@ public sealed class OutboxProcessor(
     }
 }
 
-/// <summary>Background service that polls the outbox on a fixed interval.</summary>
-public sealed class OutboxDispatcher(IServiceScopeFactory scopes, IOptions<OutboxOptions> options, WorkerHeartbeat heartbeat, ILogger<OutboxDispatcher> logger)
-    : BackgroundService
+/// <summary>
+/// Background service that delivers outbox rows without polling an idle database. It runs one pass at startup
+/// (to pick up work left by a previous process), then sleeps until either <see cref="OutboxSignal"/> fires (an
+/// approval or manual retry committed) or the earliest scheduled retry is due. With an empty queue it makes no
+/// database calls at all until the next signal, so a serverless database can auto-pause.
+/// </summary>
+public sealed class OutboxDispatcher(
+    IServiceScopeFactory scopes,
+    OutboxSignal signal,
+    TimeProvider time,
+    IOptions<OutboxOptions> options,
+    WorkerHeartbeat heartbeat,
+    ILogger<OutboxDispatcher> logger) : BackgroundService
 {
+    /// <summary>Lower bound between passes, so a row due "now" never causes a tight loop.</summary>
+    private static readonly TimeSpan MinWait = TimeSpan.FromMilliseconds(250);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!options.Value.DispatcherEnabled)
+        var opt = options.Value;
+        if (!opt.DispatcherEnabled)
         {
+            heartbeat.State = DispatcherState.Disabled;
             logger.LogInformation("Outbox dispatcher disabled by configuration");
             return;
         }
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(options.Value.PollIntervalSeconds));
-        do
+
+        await Task.Yield();
+        var errors = 0;
+        while (!stoppingToken.IsCancellationRequested)
         {
+            TimeSpan? wait;
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                var processor = scope.ServiceProvider.GetRequiredService<OutboxProcessor>();
-                var result = await processor.ProcessDueAsync(stoppingToken);
-                if (result.Claimed > 0)
+                heartbeat.State = DispatcherState.Running;
+                await using (var scope = scopes.CreateAsyncScope())
                 {
-                    logger.LogInformation("Outbox run: {Claimed} claimed, {Succeeded} sent, {Retried} retrying, {Failed} failed",
-                        result.Claimed, result.Succeeded, result.Retried, result.Failed);
+                    var result = await scope.ServiceProvider.GetRequiredService<OutboxProcessor>().ProcessDueAsync(stoppingToken);
+                    if (result.Claimed > 0)
+                    {
+                        logger.LogInformation("Outbox run: {Claimed} claimed, {Succeeded} sent, {Retried} retrying, {Failed} failed",
+                            result.Claimed, result.Succeeded, result.Retried, result.Failed);
+                    }
+                    wait = result.NextDueAt is { } due ? Max(due - time.GetUtcNow(), MinWait) : null;
                 }
+                errors = 0;
+                heartbeat.State = wait is null ? DispatcherState.Idle : DispatcherState.Scheduled;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -156,10 +237,27 @@ public sealed class OutboxDispatcher(IServiceScopeFactory scopes, IOptions<Outbo
             }
             catch (Exception ex)
             {
+                errors++;
                 heartbeat.LastError = ex.Message;
-                logger.LogError(ex, "Outbox dispatcher run failed");
+                heartbeat.State = DispatcherState.Error;
+                wait = errors >= opt.MaxConsecutiveErrors
+                    ? null
+                    : TimeSpan.FromSeconds(Math.Min(opt.ErrorDelaySeconds * Math.Pow(2, errors - 1), opt.MaxDelaySeconds));
+                logger.LogError(ex, "Outbox dispatcher pass {Failures} failed; {Next}", errors,
+                    wait is null ? "waiting for the next signal" : $"retrying in {wait.Value.TotalSeconds:0}s");
+            }
+
+            heartbeat.NextRunAt = wait is null ? null : time.GetUtcNow() + wait.Value;
+            try
+            {
+                await signal.WaitAsync(wait, time, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
             }
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
     }
+
+    private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
 }

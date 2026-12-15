@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 
 namespace SiteRoof.Api.Tests.Infrastructure;
@@ -18,7 +19,7 @@ public sealed class TestApiClient
     public HttpClient Http { get; }
     public bool SendCsrf { get; set; } = true;
 
-    public TestApiClient(SiteRoofFactory factory)
+    public TestApiClient(WebApplicationFactory<Program> factory)
     {
         Http = factory.CreateDefaultClient(new Uri("http://localhost/"), new CookieContainerHandler(_cookies), new CsrfHandler(this));
     }

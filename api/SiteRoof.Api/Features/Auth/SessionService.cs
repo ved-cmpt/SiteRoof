@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using SiteRoof.Api.Auth;
 using SiteRoof.Api.Data;
 using SiteRoof.Api.Domain;
+using SiteRoof.Api.Infrastructure;
 
 namespace SiteRoof.Api.Features.Auth;
 
@@ -25,7 +26,8 @@ public sealed class SessionService(
     UserManager<AppUser> users,
     IAntiforgery antiforgery,
     IHttpContextAccessor accessor,
-    RequestContext requestContext)
+    RequestContext requestContext,
+    CookieSecurity cookieSecurity)
 {
     public const string CsrfCookie = "XSRF-TOKEN";
 
@@ -71,7 +73,7 @@ public sealed class SessionService(
         {
             HttpOnly = false,
             SameSite = SameSiteMode.Strict,
-            Secure = Http.Request.IsHttps,
+            Secure = cookieSecurity.AlwaysSecure || Http.Request.IsHttps,
             Path = "/",
             IsEssential = true,
         });

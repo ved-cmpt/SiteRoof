@@ -48,7 +48,6 @@ export default defineConfig({
           Spa__RootPath: resolve(__dirname, '../../web/dist/web/browser'),
           Erp__BaseUrl: baseURL,
           Outbox__BaseDelaySeconds: '2',
-          Outbox__PollIntervalSeconds: '1',
           Demo__ProvisionPermitsPerWindow: '500',
           ConnectionStrings__SiteRoof: process.env.ConnectionStrings__SiteRoof ?? '',
         },

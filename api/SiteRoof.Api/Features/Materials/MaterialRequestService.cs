@@ -79,7 +79,8 @@ public sealed class MaterialRequestService(
     ProjectAccess access,
     AuditWriter audit,
     SiteClock clock,
-    WorkOrderService workOrders)
+    WorkOrderService workOrders,
+    OutboxSignal outboxSignal)
 {
     public const string ApprovedEventType = "MaterialRequestApproved";
 
@@ -253,6 +254,8 @@ public sealed class MaterialRequestService(
             // Two approvals raced; the outbox idempotency key guarantees only one event exists.
             throw new ConflictException("already-decided", "This request was decided by someone else a moment ago.");
         }
+        // The outbox row is committed; wake the dispatcher so it is delivered now rather than on a poll.
+        if (target == MaterialRequestStatus.Approved) outboxSignal.Notify();
         return (await ProjectAsync([id], ct)).Single();
     }
 

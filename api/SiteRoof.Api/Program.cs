@@ -47,13 +47,11 @@ if (!builder.Environment.IsDevelopment())
 }
 
 // ---------------------------------------------------------------- data
-var connectionString = config.GetConnectionString("SiteRoof")
-    ?? throw new InvalidOperationException("ConnectionStrings:SiteRoof is not configured. Set ConnectionStrings__SiteRoof.");
-builder.Services.AddDbContext<SiteRoofDbContext>(o => o.UseSqlServer(connectionString, sql =>
-{
-    sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(10), errorNumbersToAdd: null);
-    sql.CommandTimeout(30);
-}));
+var connectionString = DatabaseSetup.PrepareConnectionString(
+    config.GetConnectionString("SiteRoof")
+        ?? throw new InvalidOperationException("ConnectionStrings:SiteRoof is not configured. Set ConnectionStrings__SiteRoof."),
+    requireEncryption: builder.Environment.IsProduction());
+builder.Services.AddDbContext<SiteRoofDbContext>(o => o.UseSqlServer(connectionString, DatabaseSetup.Configure));
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton(TimeProvider.System);
@@ -79,6 +77,7 @@ builder.Services
     .AddClaimsPrincipalFactory<SiteRoofClaimsFactory>();
 
 var secureCookies = config.GetValue("Security:SecureCookies", !builder.Environment.IsDevelopment());
+builder.Services.AddSingleton(new CookieSecurity(secureCookies));
 builder.Services.AddAuthentication(IdentityConstants.ApplicationScheme).AddIdentityCookies(c => c.ApplicationCookie!.Configure(o =>
 {
     o.Cookie.Name = "siteroof.auth";
@@ -116,7 +115,8 @@ builder.Services.Configure<DemoOptions>(config.GetSection(DemoOptions.Section));
 builder.Services.AddScoped<DemoSeeder>();
 builder.Services.AddScoped<DemoProvisioner>();
 builder.Services.AddScoped<TenantDeleter>();
-builder.Services.AddHostedService<DemoCleanupService>();
+// No timer: cleanup runs when a demo is started (see DemoCleanup), so an idle app never queries the database.
+builder.Services.AddSingleton<DemoCleanup>();
 
 builder.Services.Configure<ErpOptions>(config.GetSection(ErpOptions.Section));
 builder.Services.AddSingleton<IPostConfigureOptions<ErpOptions>, ErpOptionsSetup>();
@@ -129,6 +129,8 @@ builder.Services.AddHttpClient<IErpClient, HttpErpClient>((sp, http) =>
     http.Timeout = TimeSpan.FromSeconds(erp.TimeoutSeconds);
 });
 builder.Services.AddScoped<OutboxProcessor>();
+// The only hosted service. It is signal-driven (no polling) and makes no database calls while the outbox is empty.
+builder.Services.AddSingleton<OutboxSignal>();
 builder.Services.AddHostedService<OutboxDispatcher>();
 
 // ---------------------------------------------------------------- web
@@ -157,7 +159,10 @@ builder.Services.AddSiteRoofRateLimits(config);
 builder.Services.AddHealthChecks().AddDbContextCheck<SiteRoofDbContext>("database", tags: ["ready"]);
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
+    // Behind Render's proxy: only the hop the proxy appended is trusted (ForwardLimit 1), so a client-supplied
+    // X-Forwarded-For value cannot spoof the address used for rate limiting.
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.ForwardLimit = config.GetValue<int?>("ForwardedHeaders:ForwardLimit") ?? 1;
     o.KnownIPNetworks.Clear();
     o.KnownProxies.Clear();
 });
@@ -167,14 +172,7 @@ var app = builder.Build();
 // ---------------------------------------------------------------- startup tasks
 if (config.GetValue("Database:MigrateOnStartup", true) || args.Contains("--migrate-only"))
 {
-    await using var scope = app.Services.CreateAsyncScope();
-    var db = scope.ServiceProvider.GetRequiredService<SiteRoofDbContext>();
-    await db.Database.MigrateAsync();
-    var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
-    foreach (var role in TenantRoles.All)
-    {
-        if (!await roles.RoleExistsAsync(role)) await roles.CreateAsync(new IdentityRole<Guid>(role));
-    }
+    await DatabaseSetup.InitializeAsync(app.Services);
     if (args.Contains("--migrate-only"))
     {
         app.Logger.LogInformation("Migrations applied; exiting (--migrate-only).");
@@ -215,6 +213,9 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapOpenApi("/openapi/{documentName}.json");
 if (app.Environment.IsDevelopment()) app.MapScalarApiReference(o => o.WithTitle("SiteRoof API"));
+// Liveness never touches the database (Render probes it; a probe must not wake a paused database).
+// Readiness checks the database and is meant for manual use and local tooling.
+app.MapHealthChecks("/health/live", new() { Predicate = _ => false });
 app.MapHealthChecks("/health", new() { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new() { Predicate = c => c.Tags.Contains("ready") });
 
