@@ -23,12 +23,17 @@ public sealed class OutboxOptions
     public const string Section = "Outbox";
 
     public bool DispatcherEnabled { get; set; } = true;
-    public double PollIntervalSeconds { get; set; } = 2;
     public int BatchSize { get; set; } = 10;
     public int MaxAttempts { get; set; } = 5;
     public double BaseDelaySeconds { get; set; } = 5;
     public double MaxDelaySeconds { get; set; } = 300;
     public double LockSeconds { get; set; } = 60;
+
+    /// <summary>After a failed dispatcher pass (e.g. the database is unreachable), wait this long, doubling per failure.</summary>
+    public double ErrorDelaySeconds { get; set; } = 15;
+
+    /// <summary>After this many failed passes in a row, stop retrying on a timer and wait for the next signal.</summary>
+    public int MaxConsecutiveErrors { get; set; } = 6;
 
     /// <summary>Exponential backoff with ±10% jitter: base * 2^(attempt-1), capped.</summary>
     public TimeSpan BackoffFor(int attempt, double jitter01)
