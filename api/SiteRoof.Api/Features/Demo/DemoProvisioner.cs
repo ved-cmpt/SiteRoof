@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using SiteRoof.Api.Auth;
 using SiteRoof.Api.Data;
 using SiteRoof.Api.Domain;
+using SiteRoof.Api.Features.Integrations;
 
 namespace SiteRoof.Api.Features.Demo;
 
@@ -15,7 +16,11 @@ public sealed class DemoOptions
     public bool Enabled { get; set; } = true;
     public double LifetimeHours { get; set; } = 8;
     public int MaxActiveTenants { get; set; } = 300;
-    public double CleanupIntervalMinutes { get; set; } = 10;
+    /// <summary>Minimum time between two cleanup passes. Cleanup runs when a demo is started, never on a timer.</summary>
+    public double CleanupIntervalMinutes { get; set; } = 60;
+
+    /// <summary>Run cleanup opportunistically when a visitor starts or resets a demo.</summary>
+    public bool CleanupOnDemoStart { get; set; } = true;
     public int ProvisionPermitsPerWindow { get; set; } = 6;
     public double ProvisionWindowMinutes { get; set; } = 15;
 }
@@ -31,6 +36,7 @@ public sealed class DemoProvisioner(
     TenantDeleter deleter,
     TimeProvider time,
     IOptions<DemoOptions> options,
+    OutboxSignal outboxSignal,
     ILogger<DemoProvisioner> logger)
 {
     public async Task<Tenant> ProvisionAsync(CancellationToken ct)
@@ -83,6 +89,8 @@ public sealed class DemoProvisioner(
             }
 
             await seeder.SeedAsync(tenant.Id, people, ct);
+            // The seed includes one ERP transmission awaiting retry; let the dispatcher schedule it.
+            outboxSignal.Notify();
             logger.LogInformation("Provisioned demo tenant {TenantId} expiring {ExpiresAt}", tenant.Id, tenant.ExpiresAt);
             return tenant;
         }
@@ -138,30 +146,55 @@ public sealed class TenantDeleter(SiteRoofDbContext db, ILogger<TenantDeleter> l
     }
 }
 
-/// <summary>Deletes expired guest tenants on a schedule.</summary>
-public sealed class DemoCleanupService(IServiceScopeFactory scopes, IOptions<DemoOptions> options, TimeProvider time, ILogger<DemoCleanupService> logger)
-    : BackgroundService
+/// <summary>
+/// Deletes expired guest tenants. There is deliberately no timer: a scheduled query would keep a serverless
+/// database from auto-pausing. Instead <see cref="TriggerIfDue"/> is called when a visitor starts a demo (the
+/// database is awake anyway) and starts a background pass at most once per <see cref="DemoOptions.CleanupIntervalMinutes"/>.
+/// </summary>
+public sealed class DemoCleanup(
+    IServiceScopeFactory scopes,
+    IOptions<DemoOptions> options,
+    TimeProvider time,
+    IHostApplicationLifetime lifetime,
+    ILogger<DemoCleanup> logger)
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    private readonly Lock _gate = new();
+    private DateTimeOffset? _lastStartedAt;
+
+    /// <summary>The most recently started pass (for tests and diagnostics).</summary>
+    public Task? Current { get; private set; }
+
+    /// <summary>Starts a cleanup pass in the background unless one ran within the interval or is still running.</summary>
+    /// <returns>True if a pass was started.</returns>
+    public bool TriggerIfDue()
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(Math.Max(0.1, options.Value.CleanupIntervalMinutes)));
-        do
+        var opt = options.Value;
+        if (!opt.CleanupOnDemoStart) return false;
+        var now = time.GetUtcNow();
+        lock (_gate)
         {
-            try
-            {
-                var removed = await RunOnceAsync(scopes, time, stoppingToken);
-                if (removed > 0) logger.LogInformation("Demo cleanup removed {Count} expired demo tenants", removed);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Demo cleanup run failed");
-            }
+            if (Current is { IsCompleted: false }) return false;
+            if (_lastStartedAt is { } last && now - last < TimeSpan.FromMinutes(Math.Max(1, opt.CleanupIntervalMinutes))) return false;
+            _lastStartedAt = now;
+            Current = Task.Run(() => RunAsync(lifetime.ApplicationStopping));
+            return true;
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
+    }
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        try
+        {
+            var removed = await RunOnceAsync(scopes, time, ct);
+            if (removed > 0) logger.LogInformation("Demo cleanup removed {Count} expired demo tenants", removed);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Demo cleanup run failed");
+        }
     }
 
     public static async Task<int> RunOnceAsync(IServiceScopeFactory scopes, TimeProvider time, CancellationToken ct)

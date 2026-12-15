@@ -7,6 +7,12 @@ using SiteRoof.Api.Features.Demo;
 
 namespace SiteRoof.Api.Infrastructure;
 
+/// <summary>
+/// Whether every cookie the app issues is marked Secure (<c>Security:SecureCookies</c>; on by default outside
+/// Development). Behind a TLS-terminating proxy this keeps cookies Secure even if a forwarded header is missing.
+/// </summary>
+public sealed record CookieSecurity(bool AlwaysSecure);
+
 public static class RateLimits
 {
     public const string DemoProvision = "demo-provision";

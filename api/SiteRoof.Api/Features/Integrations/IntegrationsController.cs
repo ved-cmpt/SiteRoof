@@ -28,7 +28,9 @@ public sealed record OutboxEventDto(
 public sealed record IntegrationHealthDto(
     string Status,
     bool DispatcherEnabled,
+    DispatcherState DispatcherState,
     DateTimeOffset? DispatcherLastRunAt,
+    DateTimeOffset? DispatcherNextRunAt,
     bool MockErpReachable,
     ErpSimulatorMode SimulatorMode,
     int MaxAttempts,
@@ -47,7 +49,8 @@ public sealed class IntegrationsController(
     WorkerHeartbeat heartbeat,
     IOptions<OutboxOptions> outboxOptions,
     AuditWriter audit,
-    SiteClock clock) : ControllerBase
+    SiteClock clock,
+    OutboxSignal outboxSignal) : ControllerBase
 {
     /// <summary>Outbox counts, recent events, dispatcher heartbeat and mock ERP reachability for this workspace.</summary>
     [HttpGet("health")]
@@ -76,11 +79,17 @@ public sealed class IntegrationsController(
         var mode = await db.Tenants.AsNoTracking().Where(t => t.Id == tenantId).Select(t => t.ErpSimulatorMode).SingleAsync(ct);
         var reachable = await erp.PingAsync(ct);
         var opt = outboxOptions.Value;
-        var dispatcherHealthy = !opt.DispatcherEnabled ||
-            (heartbeat.LastRunAt is { } last && clock.Now - last < TimeSpan.FromSeconds(Math.Max(30, opt.PollIntervalSeconds * 10)));
+        // The dispatcher is event-driven, so a long time since its last run is normal when nothing is queued.
+        // It is unhealthy when its last pass failed or this workspace has work that is overdue by more than a grace period.
+        var overdueBefore = clock.Now - TimeSpan.FromMinutes(2);
+        var overdue = opt.DispatcherEnabled && await db.IntegrationOutbox.AsNoTracking().AnyAsync(o =>
+            (o.Status == OutboxStatus.Pending && o.NextRetryAt < overdueBefore) ||
+            (o.Status == OutboxStatus.Processing && o.LockedUntil < overdueBefore), ct);
+        var dispatcherHealthy = !opt.DispatcherEnabled || (heartbeat.State != DispatcherState.Error && !overdue);
         var status = !reachable || !dispatcherHealthy ? "degraded" : Count(OutboxStatus.Failed) > 0 ? "attention" : "healthy";
 
-        return new IntegrationHealthDto(status, opt.DispatcherEnabled, heartbeat.LastRunAt, reachable, mode, opt.MaxAttempts,
+        return new IntegrationHealthDto(status, opt.DispatcherEnabled, heartbeat.State, heartbeat.LastRunAt, heartbeat.NextRunAt,
+            reachable, mode, opt.MaxAttempts,
             new OutboxCountsDto(Count(OutboxStatus.Pending, false), Count(OutboxStatus.Pending, true), Count(OutboxStatus.Processing),
                 Count(OutboxStatus.Succeeded), Count(OutboxStatus.Failed)),
             recentDtos);
@@ -107,6 +116,7 @@ public sealed class IntegrationsController(
             $"Re-queued ERP transmission for {mr.Quantity:0.##} {mr.Unit} {mr.ItemName}", before,
             new Dictionary<string, object?> { ["status"] = msg.Status, ["attempts"] = msg.Attempts });
         await db.SaveChangesAsync(ct);
+        outboxSignal.Notify();
         return new OutboxEventDto(msg.Id, msg.EventType, msg.AggregateId, mr.ItemName, msg.Status, msg.Attempts, msg.NextRetryAt,
             msg.LastError, msg.ExternalReference, msg.CreatedAt, msg.ProcessedAt);
     }

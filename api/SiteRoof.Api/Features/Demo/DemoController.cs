@@ -37,6 +37,7 @@ public sealed class DemoController(
     DemoProvisioner provisioner,
     TenantDeleter deleter,
     SessionService sessions,
+    DemoCleanup cleanup,
     ICurrentUser user) : ControllerBase
 {
     private static readonly Dictionary<string, (string Role, string Summary)> PersonaInfo = new()
@@ -63,6 +64,7 @@ public sealed class DemoController(
             if (session.Authenticated) return session;
         }
         var tenant = await provisioner.ProvisionAsync(ct);
+        cleanup.TriggerIfDue();
         return await sessions.SignInAsync(await PersonaUserAsync(tenant.Id, persona, ct));
     }
 
@@ -128,6 +130,7 @@ public sealed class DemoController(
         var old = await CurrentDemoTenantAsync(ct);
         var persona = await db.Users.Where(u => u.Id == user.UserId).Select(u => u.PersonaKey).SingleOrDefaultAsync(ct) ?? "manager";
         var fresh = await provisioner.ProvisionAsync(ct);
+        cleanup.TriggerIfDue();
         var session = await sessions.SignInAsync(await PersonaUserAsync(fresh.Id, persona, ct));
         await deleter.DeleteAsync(old.Id, ct);
         return session;

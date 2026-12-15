@@ -108,7 +108,7 @@ public sealed class DemoTests(SiteRoofFactory factory)
         await factory.WithDbAsync(async db =>
             await db.Tenants.Where(t => t.Id == tenantId).ExecuteUpdateAsync(s => s.SetProperty(t => t.ExpiresAt, DateTimeOffset.UtcNow.AddDays(-1))));
 
-        var removed = await DemoCleanupService.RunOnceAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), factory.Clock, CancellationToken.None);
+        var removed = await DemoCleanup.RunOnceAsync(factory.Services.GetRequiredService<IServiceScopeFactory>(), factory.Clock, CancellationToken.None);
         Assert.True(removed >= 1);
         await factory.WithDbAsync(async db =>
         {

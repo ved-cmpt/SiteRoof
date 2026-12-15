@@ -38,7 +38,8 @@ public sealed class SiteRoofFactory : WebApplicationFactory<Program>, IAsyncLife
         builder.UseSetting("Outbox:DispatcherEnabled", "false");
         builder.UseSetting("Outbox:BaseDelaySeconds", "5");
         builder.UseSetting("Demo:ProvisionPermitsPerWindow", "10000");
-        builder.UseSetting("Demo:CleanupIntervalMinutes", "600");
+        // Tests drive cleanup explicitly; an opportunistic background pass could delete a tenant mid-test.
+        builder.UseSetting("Demo:CleanupOnDemoStart", "false");
         builder.UseSetting("Security:SecureCookies", "false");
         builder.UseSetting("Spa:RootPath", "does-not-exist");
         builder.UseSetting("Erp:ApiKey", "test-erp-key");
@@ -54,6 +55,28 @@ public sealed class SiteRoofFactory : WebApplicationFactory<Program>, IAsyncLife
     }
 
     public TestApiClient CreateApiClient() => new(this);
+
+    /// <summary>
+    /// A second copy of the app with its own empty database on the same SQL Server container and its own clock,
+    /// for tests that need background services enabled without touching the shared test database.
+    /// The ERP adapter is routed into the copy's own in-memory server.
+    /// </summary>
+    public WebApplicationFactory<Program> CreateIsolatedApp(string database, FakeTimeProvider clock, Action<IWebHostBuilder>? configure = null)
+    {
+        WebApplicationFactory<Program>? app = null;
+        app = WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:SiteRoof", _sql.GetConnectionString() + ";Database=" + database);
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(clock);
+                services.AddHttpClient<IErpClient, HttpErpClient>(http => http.BaseAddress = new Uri("http://localhost/"))
+                    .ConfigurePrimaryHttpMessageHandler(() => new ForwardingHandler(() => app!.Server));
+            });
+            configure?.Invoke(builder);
+        });
+        return app;
+    }
 
     /// <summary>Runs one dispatcher pass, exactly as the background service would.</summary>
     public async Task<OutboxRunResult> RunOutboxAsync()
