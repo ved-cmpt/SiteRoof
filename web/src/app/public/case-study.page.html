@@ -246,7 +246,7 @@
         <figure class="diagram">
           <svg viewBox="0 0 880 210" role="img" aria-labelledby="dep-title dep-desc">
             <title id="dep-title">Deployment pipeline</title>
-            <desc id="dep-desc">A push to GitHub runs GitHub Actions: backend build and tests, frontend lint, tests and build, Playwright, and a Docker build, ending in a required ci-ok job. A Render web service builds the same Dockerfile into one container that connects to an Azure SQL Database. Hosting is documented but not deployed.</desc>
+            <desc id="dep-desc">A push to GitHub runs GitHub Actions: backend build and tests, frontend lint, tests and build, Playwright, and a Docker build, ending in a required ci-ok job. A Render web service builds the same Dockerfile into one container that connects to an Azure SQL Database. Live at siteroof.onrender.com: a Render free web service in Frankfurt and an Azure SQL free-offer database in Sweden Central.</desc>
             <defs>
               <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0 10 5 0 10z" class="arrowhead" />
@@ -267,9 +267,9 @@
             <line x1="160" y1="90" x2="208" y2="90" class="edge" marker-end="url(#arrow2)" />
             <line x1="410" y1="90" x2="458" y2="90" class="edge dashed" marker-end="url(#arrow2)" />
             <line x1="650" y1="90" x2="698" y2="90" class="edge" marker-end="url(#arrow2)" />
-            <text x="440" y="190" class="t-warn" text-anchor="middle">Planned target, documented in docs/DEPLOYMENT.md. Not deployed yet.</text>
+            <text x="440" y="190" class="t-muted" text-anchor="middle">Live: Render free (Frankfurt) · Azure SQL free offer (Sweden Central)</text>
           </svg>
-          <figcaption>Not deployed yet; the hosting steps are documented. Locally the same Dockerfile runs with <code>docker compose --profile full up</code>.</figcaption>
+          <figcaption>Live at <a href="https://siteroof.onrender.com" rel="noopener">siteroof.onrender.com</a> on free tiers: the service sleeps after 15 idle minutes and the database auto-pauses, so the first visit can take about a minute. Locally the same Dockerfile runs with <code>docker compose --profile full up</code>.</figcaption>
         </figure>
       </section>
 
@@ -291,7 +291,7 @@
         <p class="sheet-no">B-12</p>
         <h2>Known limitations</h2>
         <ul class="checks warn">
-          <li>Not deployed yet; the hosting steps are documented.</li>
+          <li>Free hosting: the first visit after a quiet period can take about a minute while the service and the database wake up.</li>
           <li>Single region, single container. Data-protection keys are not persisted, so a container restart signs visitors out (demo workspaces are disposable anyway).</li>
           <li>No offline mode, file attachments, notifications or scheduling engine; those belong to other tools.</li>
           <li>The ERP is a self-hosted simulator, not a real purchasing system.</li>
