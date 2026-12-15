@@ -1,0 +1,34 @@
+# Render Blueprint: one free Docker web service (the single SiteRoof container) in Frankfurt.
+# The database is an Azure SQL Database free-offer database (serverless, auto-pauses); see docs/DEPLOYMENT.md.
+# Secrets use sync: false, so Render asks for them in the Dashboard and they never live in this file.
+services:
+  - type: web
+    name: siteroof
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeployTrigger: commit
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Liveness only: never queries the database, so Render's probes do not keep it awake.
+    healthCheckPath: /health/live
+    envVars:
+      - key: ConnectionStrings__SiteRoof
+        sync: false
+      - key: Erp__ApiKey
+        sync: false
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: PORT
+        value: "8080"
+      # Render terminates TLS and forwards X-Forwarded-Proto/For; cookies are always Secure.
+      - key: ForwardedHeaders__Enabled
+        value: "true"
+      - key: Security__SecureCookies
+        value: "true"
+      - key: Database__MigrateOnStartup
+        value: "true"
+      # Normal demo limit: 6 new guest workspaces per client per 15 minutes.
+      - key: Demo__ProvisionPermitsPerWindow
+        value: "6"
