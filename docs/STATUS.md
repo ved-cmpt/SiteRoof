@@ -246,5 +246,5 @@ Blueprint with the secrets and firewall rules (§3); smoke test (§4, results ab
 
 ## How to resume
 
-Read `AGENTS.md` and this file. Start the stack with `docker compose up -d db` and `./scripts/dev-api.ps1`, then
+Read `docs/PROJECT_SPEC.md` and this file. Start the stack with `docker compose up -d db` and `./scripts/dev-api.ps1`, then
 run the verification commands above before changing anything.
